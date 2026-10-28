@@ -754,4 +754,123 @@ bool DrawBody(ImDrawList* dl, ImVec2 a, ImVec2 b, ImU32 tint, ImVec2* outMin, Im
 #endif
 }
 
+// ---------- previews ----------
+
+void CenteredText(const char* text, const ImVec4* color)
+{
+    const float w = ImGui::GetContentRegionAvail().x;
+    const float tw = ImGui::CalcTextSize(text).x;
+    const float x = ImGui::GetCursorPosX() + (w - tw) * 0.5f;
+    ImGui::SetCursorPosX(x);
+    if (color) ImGui::TextColored(*color, "%s", text); else ImGui::TextUnformatted(text);
+}
+
+bool EspPreview(const char* name, int health, int distance, bool zombie,
+                const EspPreviewStyle& st, float height, const char* caption)
+{
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    // Width from the WINDOW, not the content region: a scrollbar shrinks the content region, and a
+    // canvas centred in it then sits off-centre in the window - which reads as padding on one side.
+    const float  ww = ImGui::GetWindowWidth();
+    const float  padL = g_theme.pad;
+    const ImVec2 wpos = ImGui::GetWindowPos();
+    const ImVec2 o(wpos.x + padL, ImGui::GetCursorScreenPos().y);
+    const float  w = ww - padL * 2.0f;
+    ImGui::Dummy(ImVec2(ImGui::GetContentRegionAvail().x, height));
+
+    const ImVec2 b0 = o, b1(o.x + w, o.y + height);
+
+    // Ask for a rect with the silhouette's own aspect ratio, centred: DrawBody draws during the
+    // call, so a rect shifted afterwards moves the box but not the figure.
+    const float aspect = 256.0f / 645.0f;
+    const float availH = height * 0.94f;
+    float bodyH = availH, bodyW = bodyH * aspect;
+    if (bodyW > w * 0.92f) { bodyW = w * 0.92f; bodyH = bodyW / aspect; }
+    const float bx = (b0.x + b1.x) * 0.5f - bodyW * 0.5f;
+    const float by = b0.y + (height - bodyH) * 0.5f;
+
+    const ImU32 tint = ImGui::GetColorU32(zombie ? ImVec4(0.38f, 0.40f, 0.36f, 1.0f)
+                                                 : ImVec4(0.36f, 0.38f, 0.44f, 1.0f));
+    ImVec2 f0, f1;
+    bool haveImage = DrawBody(dl, ImVec2(bx, by), ImVec2(bx + bodyW, by + bodyH), tint, &f0, &f1);
+    if (!haveImage) {
+        const float fh = bodyH, fw = fh * 0.36f;
+        f0 = ImVec2((b0.x + b1.x) * 0.5f - fw * 0.5f, by);
+        f1 = ImVec2(f0.x + fw, f0.y + fh);
+        dl->AddRectFilled(f0, f1, tint, fw * 0.5f);
+    }
+
+    auto J = [&](float x, float y) {
+        return ImVec2(f0.x + x * (f1.x - f0.x), f0.y + y * (f1.y - f0.y));
+    };
+    const ImVec2 head = J(0.50f, 0.08f), neck = J(0.50f, 0.16f), chest = J(0.50f, 0.25f);
+    const ImVec2 pelvis = J(0.50f, 0.52f);
+    const ImVec2 shL = J(0.26f, 0.20f), shR = J(0.74f, 0.20f);
+    const ImVec2 elL = J(0.18f, 0.37f), elR = J(0.82f, 0.37f);
+    const ImVec2 haL = J(0.10f, 0.53f), haR = J(0.90f, 0.53f);
+    const ImVec2 hiL = J(0.38f, 0.53f), hiR = J(0.62f, 0.53f);
+    const ImVec2 knL = J(0.36f, 0.75f), knR = J(0.64f, 0.75f);
+    const ImVec2 ftL = J(0.34f, 0.93f), ftR = J(0.66f, 0.93f);
+
+    const float th = st.thickness;
+    const ImU32 boxU  = ImGui::GetColorU32(st.boxColor);
+    const ImU32 skelU = ImGui::GetColorU32(st.skeletonColor);
+    const ImU32 snapU = ImGui::GetColorU32(st.snapColor);
+    const float pad = 4.0f + th * 2.0f;
+
+    if (st.snapline) {
+        dl->AddLine(ImVec2(b0.x + w * 0.5f, b1.y - 2.0f),
+                    ImVec2((f0.x + f1.x) * 0.5f, f1.y), snapU, th);
+    }
+    if (st.skeleton) {
+        const float sth = (st.skeletonThickness > 0.0f) ? st.skeletonThickness : th;
+        auto L = [&](const ImVec2& a, const ImVec2& b) { dl->AddLine(a, b, skelU, sth); };
+        L(head, neck); L(neck, chest); L(chest, pelvis);
+        L(neck, shL); L(neck, shR);
+        L(shL, elL); L(elL, haL);
+        L(shR, elR); L(elR, haR);
+        L(pelvis, hiL); L(hiL, knL); L(knL, ftL);
+        L(pelvis, hiR); L(hiR, knR); L(knR, ftR);
+    }
+    if (st.box) {
+        dl->AddRect(ImVec2(f0.x - pad, f0.y - pad * 1.7f), ImVec2(f1.x + pad, f1.y + pad),
+                    boxU, 0.0f, 0, th);
+    }
+    if (st.healthBar) {
+        const float frac = (st.healthMax > 0)
+                         ? (st.health < 0 ? 0.0f : (st.health > st.healthMax ? 1.0f : (float)st.health / (float)st.healthMax)) : 0.0f;
+        const ImVec2 h0(f0.x - pad - 8.0f, f0.y - pad * 0.6f);
+        const ImVec2 h1(f0.x - pad - 4.0f, f1.y + pad * 0.4f);
+        dl->AddRectFilled(ImVec2(h0.x - 1, h0.y - 1), ImVec2(h1.x + 1, h1.y + 1),
+                          IM_COL32(0, 0, 0, 190));
+        const float top = h1.y - (h1.y - h0.y) * frac;
+        dl->AddRectFilled(ImVec2(h0.x, top), h1,
+                          ImGui::GetColorU32(ImVec4(1.0f - frac, 0.25f + frac * 0.6f, 0.30f, 1.0f)));
+        if (st.health < st.healthMax) {
+            char hp[16];
+            snprintf(hp, sizeof(hp), "%d", st.health);
+            const ImVec2 ts = ImGui::CalcTextSize(hp);
+            dl->AddText(ImVec2(h0.x - ts.x - 4.0f, top - ts.y * 0.5f),
+                        ImGui::GetColorU32(g_theme.muted), hp);
+        }
+    }
+    if (st.label) {
+        char text[96];
+        snprintf(text, sizeof(text), "%s [%dm]", name && name[0] ? name : (zombie ? "Zombie" : "Player"),
+                 distance);
+        const ImVec2 ts = ImGui::CalcTextSize(text);
+        const float lx = (f0.x + f1.x - ts.x) * 0.5f;
+        const float ly = f0.y - pad * 1.7f - ts.y - 4.0f;
+        dl->AddText(ImVec2(lx + 1, ly + 1), IM_COL32(0, 0, 0, 190), text);
+        dl->AddText(ImVec2(lx, ly), IM_COL32(255, 255, 255, 235), text);
+    }
+
+    ImGui::Dummy(ImVec2(0, 2));
+    char cap[96];
+    snprintf(cap, sizeof(cap), "%s", caption ? caption : "");
+    if (!caption) snprintf(cap, sizeof(cap), "%d HP - %d m", health, distance);
+    CenteredText(cap, &g_theme.muted);
+    return haveImage;
+}
+
 } // namespace rvn

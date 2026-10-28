@@ -122,4 +122,37 @@ void DrawLock(ImDrawList* dl, ImVec2 center, float size, ImU32 col);   // the lo
 // outMin/outMax receive the rectangle actually covered by the figure. Returns false on ImGui < 1.92.
 bool DrawBody(ImDrawList* dl, ImVec2 min, ImVec2 max, ImU32 tint, ImVec2* outMin = nullptr, ImVec2* outMax = nullptr);
 
+// ---------- previews ----------
+
+// One line of text centred horizontally in the current window, at the cursor. The kit's own window
+// title is left-aligned, so a window that wants its heading centred (a preview panel, a dialog)
+// hides the title with "##" and calls this instead.
+void CenteredText(const char* text, const ImVec4* color = nullptr);
+
+// What an ESP will draw, for showing beside the settings that control it. Everything is optional and
+// read from the style, so the caller decides which of these the overlay actually does.
+struct EspPreviewStyle {
+    bool  box       = true;
+    bool  skeleton  = true;
+    bool  label     = true;          // "Name [42m]" above the box
+    bool  snapline  = false;
+    bool  healthBar = false;         // vertical bar on the left edge of the box
+    bool  dead      = false;         // draws the figure desaturated, as a corpse
+    float thickness = 1.5f;          // box outline
+    float skeletonThickness = 1.5f;  // separate: the overlay tunes these independently
+    int   health    = 72;
+    int   healthMax = 100;
+    ImVec4 boxColor      = ImVec4(0.584f, 0.643f, 0.988f, 1.0f);
+    ImVec4 skeletonColor = ImVec4(0.74f, 0.83f, 0.95f, 1.0f);
+    ImVec4 snapColor     = ImVec4(0.584f, 0.643f, 0.988f, 0.70f);
+};
+
+// The body silhouette with the box, skeleton and label drawn on it, and a caption underneath:
+// "health HP - distance m". Fills `height` of the current window's width, centred, with no panel of
+// its own - it is drawn straight over whatever is behind it, like the ESP itself.
+// Returns false when the silhouette is unavailable (ImGui < 1.92), in which case a plain figure is
+// drawn instead so the box and skeleton still read.
+bool EspPreview(const char* name, int health, int distance, bool zombie,
+                const EspPreviewStyle& style, float height, const char* caption = nullptr);
+
 } // namespace rvn
