@@ -54,7 +54,7 @@ bool BeginApp(const char* brand, const char* const* pages, int pageCount, int* c
 void EndApp();
 
 // A plain styled window with a header row and an optional close button. Pair with EndWindow().
-bool BeginWindow(const char* title, ImVec2 size = ImVec2(420, 0), bool* open = nullptr);
+bool BeginWindow(const char* title, ImVec2 size = ImVec2(420, 0), bool* open = nullptr, bool noScroll = false);
 void EndWindow();
 
 // A rounded card that sizes to its contents. width 0 = fill the row; use rvn::Columns for side by side.
@@ -167,6 +167,6 @@ void NotifyContentChanged();
 //     ... page ...
 //     ImGui::PopStyleVar();
 struct ContentTransition { float alpha = 1.0f; float offsetY = 0.0f; };
-ContentTransition ContentAnim(float duration = 0.16f, float distance = 8.0f);
+ContentTransition ContentAnim(float duration = 0.24f, float distance = 5.0f);
 
 } // namespace rvn

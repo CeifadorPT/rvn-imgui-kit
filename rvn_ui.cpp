@@ -394,9 +394,10 @@ void EndApp() {
     ImGui::End();
 }
 
-bool BeginWindow(const char* title, ImVec2 size, bool* open) {
+bool BeginWindow(const char* title, ImVec2 size, bool* open, bool noScroll) {
     const Theme& t = g_theme;
     ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse;
+    if (noScroll) flags |= ImGuiWindowFlags_NoScrollbar;
     if (size.y <= 0.0f) { flags |= ImGuiWindowFlags_AlwaysAutoResize; ImGui::SetNextWindowSizeConstraints(ImVec2(size.x, 0), ImVec2(size.x, FLT_MAX)); }
     else ImGui::SetNextWindowSize(size, ImGuiCond_FirstUseEver);
     bool visible = ImGui::Begin(title, open, flags);
@@ -545,17 +546,54 @@ bool Tabs(const char* id, const char* const* items, int count, int* current) {
     ImVec2 p = ImGui::GetCursorScreenPos();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->AddRectFilled(p, ImVec2(p.x + total, p.y + h), U32(t.raised), h * 0.5f);
+
+    float xs[32], ws[32];
+    {
+        float xx = p.x + pad;
+        for (int i = 0; i < count && i < 32; i++) {
+            float w = ImGui::CalcTextSize(items[i]).x + 28.0f;
+            xs[i] = xx; ws[i] = w; xx += w;
+        }
+    }
+    int sel = (*current >= 0 && *current < count) ? *current : 0;
+
+    // Sliding selection pill: on change it travels from where it was, overshoots a touch and
+    // settles back (easeOutBack) instead of jumping to the new tab.
+    static const char* s_id = nullptr;
+    static int s_sel = -1, s_count = -1;
+    static float s_x = 0.0f, s_w = 0.0f, s_fromX = 0.0f, s_fromW = 0.0f;
+    static double s_t0 = -1.0;
+    const double now = ImGui::GetTime();
+    const float dur = 0.28f;
+    if (s_id != id || s_count != count) {
+        s_id = id; s_count = count; s_sel = sel; s_t0 = -1.0;
+        s_x = s_fromX = xs[sel]; s_w = s_fromW = ws[sel];
+    } else if (s_sel != sel) {
+        s_fromX = s_x; s_fromW = s_w; s_sel = sel; s_t0 = now;
+    }
+    if (s_t0 >= 0.0) {
+        const float k = (float)((now - s_t0) / dur);
+        if (k >= 1.0f) { s_t0 = -1.0; s_x = xs[sel]; s_w = ws[sel]; }
+        else {
+            const float c1 = 1.70158f, c3 = c1 + 1.0f;
+            const float q = k - 1.0f;
+            const float e = 1.0f + c3 * q * q * q + c1 * q * q;   // easeOutBack
+            s_x = s_fromX + (xs[sel] - s_fromX) * e;
+            s_w = s_fromW + (ws[sel] - s_fromW) * e;
+        }
+    } else { s_x = xs[sel]; s_w = ws[sel]; }
+    dl->AddRectFilled(ImVec2(s_x, p.y + pad), ImVec2(s_x + s_w, p.y + h - pad), U32(t.primaryBg), (h - pad * 2) * 0.5f);
+
     bool changed = false;
     float x = p.x + pad;
     for (int i = 0; i < count; i++) {
-        float w = ImGui::CalcTextSize(items[i]).x + 28.0f;
+        float w = ws[i];
         ImGui::SetCursorScreenPos(ImVec2(x, p.y + pad));
         ImGui::PushID(i);
         if (ImGui::InvisibleButton("##tab", ImVec2(w, h - pad * 2)) && *current != i) { *current = i; changed = true; }
         bool hv = ImGui::IsItemHovered();
         ImGui::PopID();
         bool on = *current == i;
-        if (on) dl->AddRectFilled(ImVec2(x, p.y + pad), ImVec2(x + w, p.y + h - pad), U32(t.primaryBg), (h - pad * 2) * 0.5f);
         float fh = ImGui::GetFontSize();
         dl->AddText(ImVec2(x + 14.0f, p.y + (h - fh) * 0.5f), U32(on ? t.primaryText : (hv ? t.text : t.muted)), items[i]);
         x += w;
@@ -973,7 +1011,8 @@ ContentTransition ContentAnim(float duration, float distance)
     const float t = (float)(ImGui::GetTime() - g_contentChangedAt);
     if (t < 0.0f || t >= duration) return out;          // steady state: alpha 1, no offset
     const float k = t / duration;
-    const float ease = 1.0f - (1.0f - k) * (1.0f - k);  // ease-out
+    // Ease in-out cubic: starts and ends at rest, which reads smoother than a hard ease-out.
+    const float ease = (k < 0.5f) ? (4.0f * k * k * k) : (1.0f - powf(-2.0f * k + 2.0f, 3.0f) * 0.5f);
     out.alpha = ease;
     out.offsetY = distance * (1.0f - ease);
     return out;
