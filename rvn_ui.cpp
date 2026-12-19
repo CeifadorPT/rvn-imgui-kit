@@ -1013,7 +1013,9 @@ ContentTransition ContentAnim(float duration, float distance)
     const float k = t / duration;
     // Ease in-out cubic: starts and ends at rest, which reads smoother than a hard ease-out.
     const float ease = (k < 0.5f) ? (4.0f * k * k * k) : (1.0f - powf(-2.0f * k + 2.0f, 3.0f) * 0.5f);
-    out.alpha = ease;
+    // Never below 70%: a fade from zero blanked the page for a frame and read as a flicker
+    // off/on. Dimming from 70% while it rises is a transition without a blink.
+    out.alpha = 0.70f + 0.30f * ease;
     out.offsetY = distance * (1.0f - ease);
     return out;
 }
