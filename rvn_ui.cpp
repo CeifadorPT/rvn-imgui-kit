@@ -262,6 +262,9 @@ static bool NavItem(const char* label, bool active, bool locked = false) {
 
 // ---------- smooth scrolling ----------
 
+// One function owns the content pane's scrolling: the wheel moves a target, the view eases toward
+// it, and the scrollbar is drawn here too (ImGui's is disabled with NoScrollbar) so it can be a
+// rounded pill inset from the window's rounded corners instead of a rectangle that runs into them.
 static void SmoothScrollContent()
 {
     static ImGuiID owner = 0;
@@ -272,17 +275,51 @@ static void SmoothScrollContent()
     const ImGuiID id = ImGui::GetID("##rvn_content");
     if (owner != id) { owner = id; target = lastShown = cur; return; }
 
-    // Something else moved the view (scrollbar drag, content shrink clamping it) - adopt it.
-    if (cur != lastShown) target = cur;
+    // ImGui rounds Scroll to whole pixels after applying ScrollTarget. Compare with a tolerance:
+    // a 0.3px difference is rounding, not a drag, and must not reset the target - doing so capped
+    // the wheel at a single easing step (about 10px).
+    if (cur > lastShown + 1.5f || cur < lastShown - 1.5f) target = cur;
 
-    if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && ImGui::GetIO().MouseWheel != 0.0f)
-        target -= ImGui::GetIO().MouseWheel * ImGui::GetTextLineHeightWithSpacing() * 3.0f;
+    ImGuiIO& io = ImGui::GetIO();
+    if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && io.MouseWheel != 0.0f)
+        target -= io.MouseWheel * ImGui::GetTextLineHeightWithSpacing() * 5.0f;
+
+    if (maxY > 0.0f) {
+        const ImVec2 wp = ImGui::GetWindowPos();
+        const float wh = ImGui::GetWindowHeight();
+        const float ww = ImGui::GetWindowWidth();
+        const float pad = 3.0f, barW = 6.0f;
+        const float x0 = wp.x + ww - pad - barW;
+        const float y0 = wp.y + pad, y1 = wp.y + wh - pad;
+        float thumbH = wh * (wh / (wh + maxY));
+        if (thumbH < 28.0f) thumbH = 28.0f;
+        if (thumbH > y1 - y0) thumbH = y1 - y0;
+
+        const ImVec2 saved = ImGui::GetCursorScreenPos();
+        ImGui::SetCursorScreenPos(ImVec2(x0 - 4.0f, y0));
+        ImGui::InvisibleButton("##rvn_scrollbar", ImVec2(barW + 8.0f, y1 - y0));
+        const bool active = ImGui::IsItemActive();
+        const bool hot    = ImGui::IsItemHovered() || active;
+        if (active) {
+            float rel = (io.MousePos.y - y0 - thumbH * 0.5f) / (y1 - y0 - thumbH);
+            rel = rel < 0.0f ? 0.0f : (rel > 1.0f ? 1.0f : rel);
+            target = rel * maxY;
+        }
+        ImGui::SetCursorScreenPos(saved);
+
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const float t  = cur / maxY;
+        const float ty = y0 + (y1 - y0 - thumbH) * t;
+        dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + barW, y1), U32(Alpha(g_theme.raised, 0.6f)), barW * 0.5f);
+        dl->AddRectFilled(ImVec2(x0, ty), ImVec2(x0 + barW, ty + thumbH),
+                          U32(Alpha(g_theme.text, hot ? 0.50f : 0.28f)), barW * 0.5f);
+    }
 
     if (target < 0.0f) target = 0.0f;
     if (target > maxY) target = maxY;
 
-    const float dt = ImGui::GetIO().DeltaTime;
-    float k = 1.0f - expf(-dt * 16.0f);          // frame-rate independent ease-out
+    const float dt = io.DeltaTime;
+    float k = 1.0f - expf(-dt * 16.0f);
     float next = cur + (target - cur) * k;
     if (fabsf(target - next) < 0.05f) next = target;
     ImGui::SetScrollY(next);
@@ -336,10 +373,11 @@ bool BeginApp(const char* brand, const char* const* pages, int pageCount, int* c
 
     // content
     ImGui::SameLine(0.0f, 0.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(t.pad + 6.0f, t.pad));
+    // A 10px gutter on the right for the kit's own scrollbar (ImGui's would be clipped square).
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(t.pad + 16.0f, t.pad));
     ImGui::BeginChild("##rvn_content", ImVec2(0, 0),
                       ImGuiChildFlags_AlwaysUseWindowPadding,   // child flags
-                      ImGuiWindowFlags_NoScrollWithMouse);  // window flags - the 4th argument, NOT the 3rd
+                      ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoScrollbar);
     ImGui::PopStyleVar();
     SmoothScrollContent();
     return visible;
