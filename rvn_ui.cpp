@@ -338,7 +338,8 @@ bool BeginApp(const char* brand, const char* const* pages, int pageCount, int* c
     ImGui::SameLine(0.0f, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(t.pad + 6.0f, t.pad));
     ImGui::BeginChild("##rvn_content", ImVec2(0, 0),
-                      ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiWindowFlags_NoScrollWithMouse);
+                      ImGuiChildFlags_AlwaysUseWindowPadding,   // child flags
+                      ImGuiWindowFlags_NoScrollWithMouse);  // window flags - the 4th argument, NOT the 3rd
     ImGui::PopStyleVar();
     SmoothScrollContent();
     return visible;
