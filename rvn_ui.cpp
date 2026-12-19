@@ -540,6 +540,8 @@ bool Checkbox(const char* label, bool* v) {
 
 bool Tabs(const char* id, const char* const* items, int count, int* current) {
     const Theme& t = g_theme;
+    // The control itself never fades with a page transition: only the content under it does.
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 1.0f);
     ImGui::PushID(id);
     float h = t.controlHeight, pad = 4.0f, total = pad * 2;
     for (int i = 0; i < count; i++) total += ImGui::CalcTextSize(items[i]).x + 28.0f;
@@ -601,6 +603,7 @@ bool Tabs(const char* id, const char* const* items, int count, int* current) {
     ImGui::SetCursorScreenPos(p);
     ImGui::Dummy(ImVec2(total, h));
     ImGui::PopID();
+    ImGui::PopStyleVar();
     if (changed) NotifyContentChanged();
     return changed;
 }
