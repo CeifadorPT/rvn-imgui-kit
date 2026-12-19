@@ -264,20 +264,20 @@ static bool NavItem(const char* label, bool active, bool locked = false) {
 
 // One function owns the content pane's scrolling: the wheel moves a target, the view eases toward
 // it, and the scrollbar is drawn here too (ImGui's is disabled with NoScrollbar) so it can be a
-// rounded pill inset from the window's rounded corners instead of a rectangle that runs into them.
+// rounded pill along the straight part of the edge instead of a rectangle through the corners.
 static void SmoothScrollContent()
 {
     static ImGuiID owner = 0;
     static float target = 0.0f, lastShown = 0.0f;
+    static bool  dragging = false;
 
     const float cur  = ImGui::GetScrollY();
     const float maxY = ImGui::GetScrollMaxY();
     const ImGuiID id = ImGui::GetID("##rvn_content");
-    if (owner != id) { owner = id; target = lastShown = cur; return; }
+    if (owner != id) { owner = id; target = lastShown = cur; dragging = false; return; }
 
     // ImGui rounds Scroll to whole pixels after applying ScrollTarget. Compare with a tolerance:
-    // a 0.3px difference is rounding, not a drag, and must not reset the target - doing so capped
-    // the wheel at a single easing step (about 10px).
+    // a 0.3px difference is rounding, not a drag, and must not reset the target.
     if (cur > lastShown + 1.5f || cur < lastShown - 1.5f) target = cur;
 
     ImGuiIO& io = ImGui::GetIO();
@@ -289,23 +289,29 @@ static void SmoothScrollContent()
         const float wh = ImGui::GetWindowHeight();
         const float ww = ImGui::GetWindowWidth();
         const float pad = 3.0f, barW = 6.0f;
+        // Only the straight part of the edge: stop t.radiusWindow short of the corners.
+        const float corner = g_theme.radiusWindow;
         const float x0 = wp.x + ww - pad - barW;
-        const float y0 = wp.y + pad, y1 = wp.y + wh - pad;
-        float thumbH = wh * (wh / (wh + maxY));
-        if (thumbH < 28.0f) thumbH = 28.0f;
+        const float y0 = wp.y + corner, y1 = wp.y + wh - corner;
+        float thumbH = (y1 - y0) * ((y1 - y0) / ((y1 - y0) + maxY));
+        if (thumbH < 24.0f) thumbH = 24.0f;
         if (thumbH > y1 - y0) thumbH = y1 - y0;
 
-        const ImVec2 saved = ImGui::GetCursorScreenPos();
-        ImGui::SetCursorScreenPos(ImVec2(x0 - 4.0f, y0));
-        ImGui::InvisibleButton("##rvn_scrollbar", ImVec2(barW + 8.0f, y1 - y0));
-        const bool active = ImGui::IsItemActive();
-        const bool hot    = ImGui::IsItemHovered() || active;
-        if (active) {
-            float rel = (io.MousePos.y - y0 - thumbH * 0.5f) / (y1 - y0 - thumbH);
+        // Plain mouse maths, NOT an InvisibleButton: an item placed in screen coords at the window
+        // top has a content-space Y equal to the scroll offset while scrolled, so it would grow the
+        // content size every frame and the scroll range with it.
+        const ImVec2 mp = io.MousePos;
+        const bool over = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) &&
+                          mp.x >= x0 - 4.0f && mp.x <= x0 + barW + 4.0f &&
+                          mp.y >= y0 && mp.y <= y1;
+        if (!dragging && over && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) dragging = true;
+        if (dragging && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) dragging = false;
+        if (dragging) {
+            float rel = (mp.y - y0 - thumbH * 0.5f) / (y1 - y0 - thumbH);
             rel = rel < 0.0f ? 0.0f : (rel > 1.0f ? 1.0f : rel);
             target = rel * maxY;
         }
-        ImGui::SetCursorScreenPos(saved);
+        const bool hot = over || dragging;
 
         ImDrawList* dl = ImGui::GetWindowDrawList();
         const float t  = cur / maxY;
