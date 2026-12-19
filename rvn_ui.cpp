@@ -1,5 +1,6 @@
 // rvn_ui.cpp - see rvn_ui.h
 #include "rvn_ui.h"
+#include <cmath>
 #include "rvn_body_data.h"
 #include <cstdio>
 #include <cstring>
@@ -68,12 +69,16 @@ static void DrawMark(ImDrawList* dl, ImVec2 p, float s, ImU32 body, ImU32 cut) {
 static void PushPill(const ImVec4& bg, const ImVec4& bgHover, const ImVec4& text, ImVec2 size) {
     const Theme& t = g_theme;
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, t.radiusControl);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(18.0f, (t.controlHeight - ImGui::GetFontSize()) * 0.5f));
+    // A caller that passes its own height (hotkey row buttons are 24 px) gets the vertical
+    // padding for THAT height: the control-height padding left no room under the text.
+    float padY = (t.controlHeight - ImGui::GetFontSize()) * 0.5f;
+    if (size.y > 0.0f) padY = (size.y - ImGui::GetFontSize()) * 0.5f;
+    if (padY < 0.0f) padY = 0.0f;
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(18.0f, padY));
     ImGui::PushStyleColor(ImGuiCol_Button, bg);
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, bgHover);
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, Mix(bgHover, t.ground, 0.15f));
     ImGui::PushStyleColor(ImGuiCol_Text, text);
-    (void)size;
 }
 static void PopPill() { ImGui::PopStyleColor(4); ImGui::PopStyleVar(2); }
 
@@ -134,7 +139,8 @@ void SetTheme(const Theme& t) {
     s.FrameBorderSize = 0.0f;
     s.ItemSpacing = ImVec2(10.0f, 10.0f);
     s.ItemInnerSpacing = ImVec2(8.0f, 6.0f);
-    s.ScrollbarSize = 10.0f;
+    s.ScrollbarSize = 9.0f;
+    s.ScrollbarPadding = 2.0f;
     s.GrabMinSize = 14.0f;
     s.WindowMinSize = ImVec2(120.0f, 60.0f);
 
@@ -153,10 +159,12 @@ void SetTheme(const Theme& t) {
     c[ImGuiCol_TitleBgActive] = t.ground;
     c[ImGuiCol_TitleBgCollapsed] = t.ground;
     c[ImGuiCol_MenuBarBg] = t.surface;
+    // The grab has to read against the card and the window, and the accent on press says the
+    // scrollbar is a control, not a hairline. Padding keeps a transparent gap round the pill.
     c[ImGuiCol_ScrollbarBg] = ImVec4(0, 0, 0, 0);
-    c[ImGuiCol_ScrollbarGrab] = t.raised;
-    c[ImGuiCol_ScrollbarGrabHovered] = Mix(t.raised, t.text, 0.15f);
-    c[ImGuiCol_ScrollbarGrabActive] = Mix(t.raised, t.text, 0.25f);
+    c[ImGuiCol_ScrollbarGrab] = Mix(t.raised, t.text, 0.22f);
+    c[ImGuiCol_ScrollbarGrabHovered] = Mix(t.raised, t.text, 0.38f);
+    c[ImGuiCol_ScrollbarGrabActive] = t.accent;
     c[ImGuiCol_CheckMark] = t.accent;
     c[ImGuiCol_SliderGrab] = t.accent;
     c[ImGuiCol_SliderGrabActive] = Mix(t.accent, t.text, 0.3f);
@@ -251,6 +259,36 @@ static bool NavItem(const char* label, bool active, bool locked = false) {
     return clicked;
 }
 
+
+// ---------- smooth scrolling ----------
+
+static void SmoothScrollContent()
+{
+    static ImGuiID owner = 0;
+    static float target = 0.0f, lastShown = 0.0f;
+
+    const float cur  = ImGui::GetScrollY();
+    const float maxY = ImGui::GetScrollMaxY();
+    const ImGuiID id = ImGui::GetID("##rvn_content");
+    if (owner != id) { owner = id; target = lastShown = cur; return; }
+
+    // Something else moved the view (scrollbar drag, content shrink clamping it) - adopt it.
+    if (cur != lastShown) target = cur;
+
+    if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && ImGui::GetIO().MouseWheel != 0.0f)
+        target -= ImGui::GetIO().MouseWheel * ImGui::GetTextLineHeightWithSpacing() * 3.0f;
+
+    if (target < 0.0f) target = 0.0f;
+    if (target > maxY) target = maxY;
+
+    const float dt = ImGui::GetIO().DeltaTime;
+    float k = 1.0f - expf(-dt * 16.0f);          // frame-rate independent ease-out
+    float next = cur + (target - cur) * k;
+    if (fabsf(target - next) < 0.05f) next = target;
+    ImGui::SetScrollY(next);
+    lastShown = next;
+}
+
 bool BeginApp(const char* brand, const char* const* pages, int pageCount, int* currentPage, ImVec2 size, bool* open, const bool* lockedPages) {
     const Theme& t = g_theme;
     ImGui::SetNextWindowSize(size, ImGuiCond_FirstUseEver);
@@ -279,8 +317,10 @@ bool BeginApp(const char* brand, const char* const* pages, int pageCount, int* c
         PopText();
         ImGui::PopStyleColor();
         ImGui::Dummy(ImVec2(0, 8.0f));
+        const int pageBeforeNav = currentPage ? *currentPage : -1;
         for (int i = 0; i < pageCount; i++)
             if (NavItem(pages[i], currentPage && *currentPage == i, lockedPages && lockedPages[i]) && currentPage) *currentPage = i;
+        if (currentPage && *currentPage != pageBeforeNav) NotifyContentChanged();
         if (open) {
             float bottom = ImGui::GetWindowHeight() - 18.0f - 34.0f;
             if (ImGui::GetCursorPosY() < bottom) ImGui::SetCursorPosY(bottom);
@@ -297,8 +337,10 @@ bool BeginApp(const char* brand, const char* const* pages, int pageCount, int* c
     // content
     ImGui::SameLine(0.0f, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(t.pad + 6.0f, t.pad));
-    ImGui::BeginChild("##rvn_content", ImVec2(0, 0), ImGuiChildFlags_AlwaysUseWindowPadding);
+    ImGui::BeginChild("##rvn_content", ImVec2(0, 0),
+                      ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiWindowFlags_NoScrollWithMouse);
     ImGui::PopStyleVar();
+    SmoothScrollContent();
     return visible;
 }
 
@@ -476,6 +518,7 @@ bool Tabs(const char* id, const char* const* items, int count, int* current) {
     ImGui::SetCursorScreenPos(p);
     ImGui::Dummy(ImVec2(total, h));
     ImGui::PopID();
+    if (changed) NotifyContentChanged();
     return changed;
 }
 
@@ -871,6 +914,24 @@ bool EspPreview(const char* name, int health, int distance, bool zombie,
     if (!caption) snprintf(cap, sizeof(cap), "%d HP - %d m", health, distance);
     CenteredText(cap, &g_theme.muted);
     return haveImage;
+}
+
+// ---------- content transitions ----------
+
+static double g_contentChangedAt = -1000.0;
+
+void NotifyContentChanged() { g_contentChangedAt = ImGui::GetTime(); }
+
+ContentTransition ContentAnim(float duration, float distance)
+{
+    ContentTransition out;
+    const float t = (float)(ImGui::GetTime() - g_contentChangedAt);
+    if (t < 0.0f || t >= duration) return out;          // steady state: alpha 1, no offset
+    const float k = t / duration;
+    const float ease = 1.0f - (1.0f - k) * (1.0f - k);  // ease-out
+    out.alpha = ease;
+    out.offsetY = distance * (1.0f - ease);
+    return out;
 }
 
 } // namespace rvn

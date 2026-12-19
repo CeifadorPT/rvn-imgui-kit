@@ -155,4 +155,18 @@ struct EspPreviewStyle {
 bool EspPreview(const char* name, int health, int distance, bool zombie,
                 const EspPreviewStyle& style, float height, const char* caption = nullptr);
 
+// ---------- content transitions ----------
+
+// Fires when BeginApp's page or a Tabs row changes selection. Both call it themselves.
+void NotifyContentChanged();
+
+// How far into a fade+rise the content is. Wrap a page body in:
+//     const rvn::ContentTransition tr = rvn::ContentAnim();
+//     ImGui::PushStyleVar(ImGuiStyleVar_Alpha, tr.alpha);
+//     ImGui::SetCursorPosY(ImGui::GetCursorPosY() + tr.offsetY);
+//     ... page ...
+//     ImGui::PopStyleVar();
+struct ContentTransition { float alpha = 1.0f; float offsetY = 0.0f; };
+ContentTransition ContentAnim(float duration = 0.16f, float distance = 8.0f);
+
 } // namespace rvn
